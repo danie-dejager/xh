@@ -195,11 +195,11 @@ fn rsplit_once_any<'a>(
     let mut res = None;
     let mut best = 0;
     for &delim in delimiters {
-        if let Some(pos) = text.rfind(delim) {
-            if pos >= best {
-                best = pos;
-                res = Some((&text[..pos], delim, &text[pos + delim.len()..]));
-            }
+        if let Some(pos) = text.rfind(delim)
+            && pos >= best
+        {
+            best = pos;
+            res = Some((&text[..pos], delim, &text[pos + delim.len()..]));
         }
     }
     res
@@ -264,14 +264,14 @@ impl RequestItems {
             match item {
                 RequestItem::HttpHeader(key, value) => {
                     let key = HeaderName::from_bytes(key.as_bytes())?;
-                    let value = HeaderValue::from_str(value)?;
+                    let value = HeaderValue::from_bytes(value.as_bytes())?;
                     headers_to_unset.remove(&key);
                     headers.append(key, value);
                 }
                 RequestItem::HttpHeaderFromFile(key, value) => {
                     let key = HeaderName::from_bytes(key.as_bytes())?;
                     let value = fs::read_to_string(expand_tilde(value))?;
-                    let value = HeaderValue::from_str(value.trim())?;
+                    let value = HeaderValue::from_bytes(value.trim().as_bytes())?;
                     headers_to_unset.remove(&key);
                     headers.append(key, value);
                 }

@@ -784,6 +784,77 @@ fn digest_auth() {
     server.assert_hits(2);
 }
 
+#[test]
+fn digest_auth_post() {
+    let server = server::http(|req| async move {
+        assert_eq!(req.method(), hyper::Method::POST);
+        if req.headers().get("Authorization").is_none() {
+            hyper::Response::builder()
+                .status(401)
+                .header(
+                    "WWW-Authenticate",
+                    r#"Digest realm="me@xh.com", nonce="e5051361f053723a807674177fc7022f", qop="auth, auth-int", opaque="9dcf562038f1ec1c8d02f218ef0e7a4b", algorithm=MD5, stale=FALSE"#,
+                )
+                .body("".into())
+                .unwrap()
+        } else {
+            let auth = req.headers()["Authorization"].to_str().unwrap();
+            assert!(
+                auth.contains(r#"response="7d0bf8fffc48a78065df8a05dcba4062""#),
+                "expected POST digest response, got: {auth}"
+            );
+            hyper::Response::builder()
+                .body("authenticated".into())
+                .unwrap()
+        }
+    });
+
+    get_command()
+        .env("XH_TEST_DIGEST_AUTH_CNONCE", "testcnonce")
+        .arg("post")
+        .arg("--auth-type=digest")
+        .arg("--auth=ahmed:12345")
+        .arg(server.base_url())
+        .assert()
+        .stdout(contains("HTTP/1.1 200 OK"));
+
+    server.assert_hits(2);
+}
+
+#[test]
+fn digest_auth_with_query_params() {
+    let server = server::http(|req| async move {
+        if req.headers().get("Authorization").is_none() {
+            hyper::Response::builder()
+                .status(401)
+                .header(
+                    "WWW-Authenticate",
+                    r#"Digest realm="me@xh.com", nonce="e5051361f053723a807674177fc7022f", qop="auth, auth-int", opaque="9dcf562038f1ec1c8d02f218ef0e7a4b", algorithm=MD5, stale=FALSE"#,
+                )
+                .body("".into())
+                .unwrap()
+        } else {
+            let auth = req.headers()["Authorization"].to_str().unwrap();
+            assert!(
+                auth.contains(r#"uri="/foo?bar=baz""#),
+                "expected uri to contain query parameters, got: {auth}"
+            );
+            hyper::Response::builder()
+                .body("authenticated".into())
+                .unwrap()
+        }
+    });
+
+    get_command()
+        .arg("--auth-type=digest")
+        .arg("--auth=ahmed:12345")
+        .arg(format!("{}/foo?bar=baz", server.base_url()))
+        .assert()
+        .stdout(contains("HTTP/1.1 200 OK"));
+
+    server.assert_hits(2);
+}
+
 #[cfg(feature = "online-tests")]
 #[test]
 fn successful_digest_auth() {
@@ -791,6 +862,29 @@ fn successful_digest_auth() {
         .arg("--auth-type=digest")
         .arg("--auth=ahmed:12345")
         .arg("httpbingo.org/digest-auth/auth/ahmed/12345")
+        .assert()
+        .stdout(contains("HTTP/1.1 200 OK"));
+}
+
+#[cfg(feature = "online-tests")]
+#[test]
+fn successful_digest_auth_post() {
+    get_command()
+        .arg("post")
+        .arg("--auth-type=digest")
+        .arg("--auth=ahmed:12345")
+        .arg("httpbingo.org/digest-auth/auth/ahmed/12345")
+        .assert()
+        .stdout(contains("HTTP/1.1 200 OK"));
+}
+
+#[cfg(feature = "online-tests")]
+#[test]
+fn successful_digest_auth_with_query() {
+    get_command()
+        .arg("--auth-type=digest")
+        .arg("--auth=ahmed:12345")
+        .arg("httpbingo.org/digest-auth/auth/ahmed/12345?foo=bar")
         .assert()
         .stdout(contains("HTTP/1.1 200 OK"));
 }
@@ -1151,7 +1245,7 @@ fn proxy_multiple_valid_proxies() {
 }
 
 // temporarily disabled for builds not using rustls
-#[cfg(all(feature = "online-tests", feature = "rustls"))]
+#[cfg(all(feature = "online-tests", feature = "badssl-tests", feature = "rustls"))]
 #[test]
 fn verify_default_yes() {
     use predicates::boolean::PredicateBooleanExt;
@@ -1170,7 +1264,7 @@ fn verify_default_yes() {
 }
 
 // temporarily disabled for builds not using rustls
-#[cfg(all(feature = "online-tests", feature = "rustls"))]
+#[cfg(all(feature = "online-tests", feature = "badssl-tests", feature = "rustls"))]
 #[test]
 fn verify_explicit_yes() {
     use predicates::boolean::PredicateBooleanExt;
@@ -1188,7 +1282,7 @@ fn verify_explicit_yes() {
         );
 }
 
-#[cfg(feature = "online-tests")]
+#[cfg(all(feature = "online-tests", feature = "badssl-tests"))]
 #[test]
 fn verify_no() {
     get_command()
@@ -1199,7 +1293,7 @@ fn verify_no() {
         .stderr(predicates::str::is_empty());
 }
 
-#[cfg(all(feature = "rustls", feature = "online-tests"))]
+#[cfg(all(feature = "rustls", feature = "online-tests", feature = "badssl-tests"))]
 #[test]
 fn verify_valid_file() {
     get_command()
@@ -1214,7 +1308,11 @@ fn verify_valid_file() {
 
 // This test may fail if https://github.com/seanmonstar/reqwest/issues/1260 is fixed
 // If that happens make sure to remove the warning, not just this test
-#[cfg(all(feature = "native-tls", feature = "online-tests"))]
+#[cfg(all(
+    feature = "native-tls",
+    feature = "online-tests",
+    feature = "badssl-tests"
+))]
 #[test]
 fn verify_valid_file_native_tls() {
     get_command()
@@ -1225,7 +1323,7 @@ fn verify_valid_file_native_tls() {
         .stderr(contains("Custom CA bundles with native-tls are broken"));
 }
 
-#[cfg(feature = "online-tests")]
+#[cfg(all(feature = "online-tests", feature = "badssl-tests"))]
 #[test]
 fn cert_without_key() {
     get_command()
@@ -1240,6 +1338,7 @@ fn cert_without_key() {
 #[cfg(all(
     feature = "rustls",
     feature = "online-tests",
+    feature = "badssl-tests",
     not(target_os = "macos"),
     not(target_os = "windows")
 ))]
@@ -1305,7 +1404,7 @@ fn use_ipv6() {
         .stderr(predicates::str::is_empty());
 }
 
-#[cfg(feature = "online-tests")]
+#[cfg(all(feature = "online-tests", feature = "badssl-tests"))]
 #[ignore = "certificate expired (I think)"]
 #[test]
 fn cert_with_key() {
@@ -1320,7 +1419,11 @@ fn cert_with_key() {
         .stderr(predicates::str::is_empty());
 }
 
-#[cfg(all(feature = "native-tls", feature = "online-tests"))]
+#[cfg(all(
+    feature = "native-tls",
+    feature = "online-tests",
+    feature = "badssl-tests"
+))]
 #[test]
 fn cert_with_key_native_tls() {
     get_command()
@@ -1354,7 +1457,7 @@ fn native_tls_works() {
         .success();
 }
 
-#[cfg(feature = "online-tests")]
+#[cfg(all(feature = "online-tests", feature = "badssl-tests"))]
 #[test]
 fn good_tls_version() {
     get_command()
@@ -1364,7 +1467,11 @@ fn good_tls_version() {
         .success();
 }
 
-#[cfg(all(feature = "native-tls", feature = "online-tests"))]
+#[cfg(all(
+    feature = "native-tls",
+    feature = "online-tests",
+    feature = "badssl-tests"
+))]
 #[test]
 fn good_tls_version_nativetls() {
     get_command()
@@ -1375,6 +1482,7 @@ fn good_tls_version_nativetls() {
         .success();
 }
 
+#[cfg(all(feature = "online-tests", feature = "badssl-tests"))]
 #[test]
 fn bad_tls_version() {
     get_command()
@@ -1384,7 +1492,11 @@ fn bad_tls_version() {
         .failure();
 }
 
-#[cfg(feature = "native-tls")]
+#[cfg(all(
+    feature = "native-tls",
+    feature = "online-tests",
+    feature = "badssl-tests"
+))]
 #[test]
 fn bad_tls_version_nativetls() {
     get_command()
@@ -1393,20 +1505,6 @@ fn bad_tls_version_nativetls() {
         .arg("https://tls-v1-2.badssl.com:1012/")
         .assert()
         .failure();
-}
-
-#[cfg(feature = "native-tls")]
-#[ignore = "should be removed since native-tls now supports TLS 1.3"]
-#[test]
-fn unsupported_tls_version_nativetls() {
-    get_command()
-        .arg("--ssl=tls1.3")
-        .arg("--native-tls")
-        .arg("https://example.org")
-        .assert()
-        .failure()
-        .stderr(contains("invalid minimum TLS version"))
-        .stderr(contains("running without the --native-tls"));
 }
 
 #[cfg(feature = "rustls")]
@@ -1635,7 +1733,7 @@ fn support_utf8_header_value() {
     let server = server::http(|req| async move {
         assert_eq!(req.headers()["hello"].as_bytes(), "你好".as_bytes());
         hyper::Response::builder()
-            .header("hello", "你好呀")
+            .header("hello", "你好呀".as_bytes())
             .header("Date", "N/A")
             .body("".into())
             .unwrap()
@@ -1686,7 +1784,7 @@ fn redirect_support_utf8_location() {
             "/first_page" => hyper::Response::builder()
                 .status(302)
                 .header("Date", "N/A")
-                .header("Location", "/page二")
+                .header("Location", "/page二".as_bytes())
                 .body("redirecting...".into())
                 .unwrap(),
             "/page%E4%BA%8C" => hyper::Response::builder()
